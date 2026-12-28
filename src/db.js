@@ -23,12 +23,13 @@ if (usePostgres) {
 // Local JSON fallback for development without PostgreSQL
 function readLocalStore() {
   if (!fs.existsSync(LOCAL_STORE_PATH)) {
-    return { attempts: [], progress: {} };
+    return { attempts: [], progress: {}, visits: [] };
   }
   try {
-    return JSON.parse(fs.readFileSync(LOCAL_STORE_PATH, "utf-8"));
+    const parsed = JSON.parse(fs.readFileSync(LOCAL_STORE_PATH, "utf-8"));
+    return { attempts: [], progress: {}, visits: [], ...parsed };
   } catch {
-    return { attempts: [], progress: {} };
+    return { attempts: [], progress: {}, visits: [] };
   }
 }
 
@@ -86,6 +87,25 @@ async function initDatabase() {
       bookmarked BOOLEAN NOT NULL DEFAULT FALSE,
       note TEXT NOT NULL DEFAULT '',
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS balotario_mtc.visits (
+      id SERIAL PRIMARY KEY,
+      ip TEXT,
+      device_type TEXT NOT NULL DEFAULT 'Desconocido',
+      os TEXT NOT NULL DEFAULT 'Desconocido',
+      browser TEXT NOT NULL DEFAULT 'Desconocido',
+      user_agent TEXT,
+      screen TEXT,
+      language TEXT,
+      referrer TEXT,
+      city TEXT,
+      region TEXT,
+      country TEXT,
+      isp TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
 
@@ -338,6 +358,110 @@ async function deleteAttempt(idOrClientId) {
   return res.rowCount > 0;
 }
 
+async function recordVisit(v) {
+  const item = {
+    ip: v.ip || null,
+    deviceType: v.deviceType || "Desconocido",
+    os: v.os || "Desconocido",
+    browser: v.browser || "Desconocido",
+    userAgent: v.userAgent ? String(v.userAgent).slice(0, 500) : null,
+    screen: v.screen ? String(v.screen).slice(0, 40) : null,
+    language: v.language ? String(v.language).slice(0, 40) : null,
+    referrer: v.referrer ? String(v.referrer).slice(0, 300) : null,
+    city: v.city || null,
+    region: v.region || null,
+    country: v.country || null,
+    isp: v.isp || null,
+  };
+
+  if (!usePostgres) {
+    const store = readLocalStore();
+    const saved = { id: Date.now(), ...item, createdAt: new Date().toISOString() };
+    store.visits.unshift(saved);
+    store.visits = store.visits.slice(0, 500);
+    writeLocalStore(store);
+    return saved;
+  }
+
+  const res = await pool.query(
+    `INSERT INTO balotario_mtc.visits (
+      ip, device_type, os, browser, user_agent, screen, language, referrer,
+      city, region, country, isp
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+    RETURNING *`,
+    [
+      item.ip,
+      item.deviceType,
+      item.os,
+      item.browser,
+      item.userAgent,
+      item.screen,
+      item.language,
+      item.referrer,
+      item.city,
+      item.region,
+      item.country,
+      item.isp,
+    ]
+  );
+  const r = res.rows[0];
+  return {
+    id: r.id,
+    ip: r.ip,
+    deviceType: r.device_type,
+    os: r.os,
+    browser: r.browser,
+    userAgent: r.user_agent,
+    screen: r.screen,
+    language: r.language,
+    referrer: r.referrer,
+    city: r.city,
+    region: r.region,
+    country: r.country,
+    isp: r.isp,
+    createdAt: r.created_at,
+  };
+}
+
+async function getVisits(limit = 200) {
+  const safeLimit = Math.min(500, Math.max(1, Number(limit) || 200));
+  if (!usePostgres) {
+    const store = readLocalStore();
+    return (store.visits || []).slice(0, safeLimit);
+  }
+  const res = await pool.query(
+    "SELECT * FROM balotario_mtc.visits ORDER BY created_at DESC LIMIT $1",
+    [safeLimit]
+  );
+  return res.rows.map((r) => ({
+    id: r.id,
+    ip: r.ip,
+    deviceType: r.device_type,
+    os: r.os,
+    browser: r.browser,
+    userAgent: r.user_agent,
+    screen: r.screen,
+    language: r.language,
+    referrer: r.referrer,
+    city: r.city,
+    region: r.region,
+    country: r.country,
+    isp: r.isp,
+    createdAt: r.created_at,
+  }));
+}
+
+async function clearVisits() {
+  if (!usePostgres) {
+    const store = readLocalStore();
+    store.visits = [];
+    writeLocalStore(store);
+    return true;
+  }
+  await pool.query("DELETE FROM balotario_mtc.visits");
+  return true;
+}
+
 module.exports = {
   usePostgres,
   initDatabase,
@@ -347,4 +471,7 @@ module.exports = {
   getAttempts,
   createAttempt,
   deleteAttempt,
+  recordVisit,
+  getVisits,
+  clearVisits,
 };
