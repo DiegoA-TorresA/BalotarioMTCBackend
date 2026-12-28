@@ -42,9 +42,11 @@ async function initDatabase() {
     return;
   }
 
-  console.log("[DB] Conectando a PostgreSQL en Render...");
+  console.log("[DB] Conectando a PostgreSQL en Render (esquema aislado: balotario_mtc)...");
+  await pool.query(`CREATE SCHEMA IF NOT EXISTS balotario_mtc;`);
+
   await pool.query(`
-    CREATE TABLE IF NOT EXISTS questions (
+    CREATE TABLE IF NOT EXISTS balotario_mtc.questions (
       id INTEGER PRIMARY KEY,
       topic TEXT NOT NULL,
       signal_code TEXT,
@@ -60,7 +62,7 @@ async function initDatabase() {
   `);
 
   await pool.query(`
-    CREATE TABLE IF NOT EXISTS attempts (
+    CREATE TABLE IF NOT EXISTS balotario_mtc.attempts (
       id SERIAL PRIMARY KEY,
       client_id TEXT UNIQUE,
       user_name TEXT NOT NULL DEFAULT 'Renata Sánchez',
@@ -79,8 +81,8 @@ async function initDatabase() {
   `);
 
   await pool.query(`
-    CREATE TABLE IF NOT EXISTS study_progress (
-      question_id INTEGER PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE,
+    CREATE TABLE IF NOT EXISTS balotario_mtc.study_progress (
+      question_id INTEGER PRIMARY KEY REFERENCES balotario_mtc.questions(id) ON DELETE CASCADE,
       bookmarked BOOLEAN NOT NULL DEFAULT FALSE,
       note TEXT NOT NULL DEFAULT '',
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -92,7 +94,7 @@ async function initDatabase() {
   try {
     await client.query("BEGIN");
     const upsertSql = `
-      INSERT INTO questions (
+      INSERT INTO balotario_mtc.questions (
         id, topic, signal_code, image, question,
         option_a, option_b, option_c, option_d, answer, explanation
       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
@@ -138,8 +140,8 @@ async function getQuestions(topic = null) {
     return topic ? seedQuestions.filter((q) => q.topic === topic) : seedQuestions;
   }
   const sql = topic
-    ? "SELECT * FROM questions WHERE topic = $1 ORDER BY id ASC"
-    : "SELECT * FROM questions ORDER BY id ASC";
+    ? "SELECT * FROM balotario_mtc.questions WHERE topic = $1 ORDER BY id ASC"
+    : "SELECT * FROM balotario_mtc.questions ORDER BY id ASC";
   const res = await pool.query(sql, topic ? [topic] : []);
   return res.rows.map((r) => ({
     id: r.id,
@@ -170,7 +172,7 @@ async function getProgress() {
     return { bookmarks, notes };
   }
   const res = await pool.query(
-    "SELECT question_id, bookmarked, note FROM study_progress ORDER BY question_id ASC"
+    "SELECT question_id, bookmarked, note FROM balotario_mtc.study_progress ORDER BY question_id ASC"
   );
   const bookmarks = [];
   const notes = {};
@@ -200,7 +202,7 @@ async function updateProgress(questionId, { bookmarked, note }) {
   }
 
   const existing = await pool.query(
-    "SELECT bookmarked, note FROM study_progress WHERE question_id = $1",
+    "SELECT bookmarked, note FROM balotario_mtc.study_progress WHERE question_id = $1",
     [qId]
   );
   const prev = existing.rows[0] || { bookmarked: false, note: "" };
@@ -208,7 +210,7 @@ async function updateProgress(questionId, { bookmarked, note }) {
   const nextNote = typeof note === "string" ? note.slice(0, 1000) : prev.note;
 
   await pool.query(
-    `INSERT INTO study_progress (question_id, bookmarked, note, updated_at)
+    `INSERT INTO balotario_mtc.study_progress (question_id, bookmarked, note, updated_at)
      VALUES ($1, $2, $3, NOW())
      ON CONFLICT (question_id) DO UPDATE SET
        bookmarked = EXCLUDED.bookmarked,
@@ -246,7 +248,7 @@ async function getAttempts() {
     );
   }
   const res = await pool.query(
-    "SELECT * FROM attempts ORDER BY created_at DESC LIMIT 200"
+    "SELECT * FROM balotario_mtc.attempts ORDER BY created_at DESC LIMIT 200"
   );
   return res.rows.map(mapAttemptRow);
 }
@@ -292,7 +294,7 @@ async function createAttempt(payload) {
   }
 
   const res = await pool.query(
-    `INSERT INTO attempts (
+    `INSERT INTO balotario_mtc.attempts (
       client_id, user_name, mode, mode_label, topic,
       total_questions, correct_count, wrong_count, score_pct,
       passed, duration_sec, details, created_at
@@ -331,8 +333,8 @@ async function deleteAttempt(idOrClientId) {
   }
   const isNum = /^\d+$/.test(String(idOrClientId));
   const res = isNum
-    ? await pool.query("DELETE FROM attempts WHERE id = $1 OR client_id = $2", [Number(idOrClientId), String(idOrClientId)])
-    : await pool.query("DELETE FROM attempts WHERE client_id = $1", [String(idOrClientId)]);
+    ? await pool.query("DELETE FROM balotario_mtc.attempts WHERE id = $1 OR client_id = $2", [Number(idOrClientId), String(idOrClientId)])
+    : await pool.query("DELETE FROM balotario_mtc.attempts WHERE client_id = $1", [String(idOrClientId)]);
   return res.rowCount > 0;
 }
 
